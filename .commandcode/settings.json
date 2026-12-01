@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(python ventana_principal.py)",
+      "Shell(python -c \"import sys, tkinter; print(sys.version); print('Tk', tkinter.TkVersion)\")",
+      "Shell(python -X utf8 \"C:\\Users\\karl\\AppData\\Local\\Temp\\commandcode\\C--Users-karl-Documents-Programaci-n-ventana-sunat\\5a971e1e-e07a-4014-9ffe-ac1d6ac7aae7\\scratchpad\\probe2.py\")",
+      "Shell(python -c \"import PIL; print(PIL.__version__)\")",
+      "powershell"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

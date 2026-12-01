@@ -1,0 +1,8 @@
+# Taste
+
+## Workflow & Communication
+- Prefers the assistant to keep working autonomously through diagnostics without stopping to ask permission ("no te cortes, continua") — err on the side of continuing rather than pausing. Confidence: 0.6
+
+## Coding Style
+- Prefers minimal implementations without animated effects — no animated transitions/sliders, and shared modules kept to just the essentials (colors, icons, ttk styles). Confidence: 0.7
+- For desktop GUIs, wants no classic OS window frame: an in-app title bar with its own minimize/maximize/close buttons (close in red) and rounded corners, drawn by the app itself. Confidence: 0.7

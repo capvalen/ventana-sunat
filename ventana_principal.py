@@ -1,0 +1,362 @@
+# -*- coding: utf-8 -*-
+"""Ventana principal: saludo, listado de contribuyentes y acceso a configuración.
+
+La tuerca abre la vista de configuración (ventana_configuracion.py) y la flecha
+de vuelta al inicio. Las vistas se muestran y ocultan directamente, sin
+animaciones.
+"""
+
+import datetime
+import threading
+import tkinter as tk
+from tkinter import ttk
+
+import servidor
+from almacen import DB_PATH, Store
+from comun import (
+    ACCENT,
+    BG,
+    FG,
+    FG_DIM,
+    PANEL,
+    PANEL_2,
+    BotonIcono,
+    VentanaBase,
+    fuente_iconos,
+    glifo,
+    icono,
+)
+from ventana_configuracion import VistaConfig
+from ventana_local import VistaServidor
+
+DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+MESES = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+
+def fecha_larga(fecha: datetime.date = None) -> str:
+    """Ej.: lunes 30 de noviembre del 2026"""
+    fecha = fecha or datetime.date.today()
+    return f"{DIAS[fecha.weekday()]} {fecha.day} de {MESES[fecha.month - 1]} del {fecha.year}"
+
+
+class VistaInicio(ttk.Frame):
+    """Saludo, fecha y lista de contribuyentes guardados."""
+
+    def __init__(self, padre, store: Store, al_abrir_config, al_abrir_registro):
+        super().__init__(padre, style="TFrame", padding=(22, 18, 22, 14))
+        self.store = store
+        self.al_abrir_config = al_abrir_config
+        self.al_abrir_registro = al_abrir_registro
+        # links ya descargados: evita volver a bajar el zip en cada recarga
+        self._descargados = set()
+
+        self._crear_cabecera()
+        self._crear_lista()
+        self.recargar()
+
+    # ---------- cabecera ----------
+    def _crear_cabecera(self):
+        cab = tk.Frame(self, bg=BG)
+        cab.pack(fill="x", pady=(0, 16))
+
+        saludo = tk.Frame(cab, bg=BG)
+        saludo.pack(side="left", anchor="nw")
+        tk.Label(saludo, text="Hola", bg=BG, fg=FG, font=("Segoe UI Semibold", 27)).pack(
+            anchor="w"
+        )
+        tk.Label(
+            saludo, text=fecha_larga(), bg=BG, fg=FG_DIM, font=("Segoe UI", 12)
+        ).pack(anchor="w", pady=(3, 0))
+
+        # botón de configuración (tuerca de Tabler Icons)
+        engranaje = icono(
+            cab, "settings", tam=21, color=FG_DIM, fondo=BG, cursor="hand2", padx=9, pady=7
+        )
+        engranaje.pack(side="right", anchor="ne")
+        engranaje.bind("<Button-1>", lambda _e: self.al_abrir_config())
+        engranaje.bind("<Enter>", lambda _e: engranaje.configure(fg=ACCENT, bg=PANEL_2))
+        engranaje.bind("<Leave>", lambda _e: engranaje.configure(fg=FG_DIM, bg=BG))
+
+        # botón para volver a pedir los pendientes a cada servidor
+        BotonIcono(cab, "recargar", "Refrescar", self._refrescar_todo).pack(
+            side="right", anchor="ne", padx=(0, 12)
+        )
+
+    def _refrescar_todo(self):
+        """Refrescar manual: permite volver a descargar de cada servidor."""
+        self._descargados.clear()
+        self.recargar()
+
+    # ---------- lista ----------
+    def _crear_lista(self):
+        encabezado = tk.Frame(self, bg=BG)
+        encabezado.pack(anchor="w", fill="x")
+        tk.Label(
+            encabezado, text=glifo("usuario"), font=fuente_iconos(16), bg=BG, fg=FG_DIM
+        ).pack(side="left", padx=(0, 7))
+        tk.Label(
+            encabezado, text="Contribuyentes", bg=BG, fg=FG, font=("Segoe UI Semibold", 13)
+        ).pack(side="left")
+        self.lbl_resumen = tk.Label(self, text="", bg=BG, fg=FG_DIM, font=("Segoe UI", 9))
+        self.lbl_resumen.pack(anchor="w", pady=(1, 10))
+
+        contenedor = tk.Frame(self, bg=BG)
+        contenedor.pack(fill="both", expand=True)
+
+        self.lienzo = tk.Canvas(contenedor, bg=BG, highlightthickness=0, bd=0)
+        barra = ttk.Scrollbar(contenedor, orient="vertical", command=self.lienzo.yview)
+        barra.pack(side="right", fill="y")
+        self.lienzo.pack(side="left", fill="both", expand=True)
+        self.lienzo.configure(yscrollcommand=barra.set)
+
+        self.lista = tk.Frame(self.lienzo, bg=BG)
+        self._ventana = self.lienzo.create_window((0, 0), window=self.lista, anchor="nw")
+        self.lista.bind(
+            "<Configure>",
+            lambda _e: self.lienzo.configure(scrollregion=self.lienzo.bbox("all")),
+        )
+        self.lienzo.bind(
+            "<Configure>", lambda e: self.lienzo.itemconfigure(self._ventana, width=e.width)
+        )
+        self.lienzo.bind("<MouseWheel>", self._rueda)
+
+    def _rueda(self, evento):
+        self.lienzo.yview_scroll(-int(evento.delta / 120), "units")
+
+    # ---------- contenido ----------
+    def recargar(self):
+        """Vuelve a dibujar la lista desde la base de datos."""
+        for hijo in self.lista.winfo_children():
+            hijo.destroy()
+
+        filas = self.store.listar()
+        total = len(filas)
+        self.lbl_resumen.configure(
+            text="Sin contribuyentes registrados" if not total else f"{total} registrado(s)"
+        )
+
+        if not total:
+            aviso = tk.Frame(self.lista, bg=BG)
+            aviso.pack(fill="x", pady=(6, 0))
+            tk.Label(
+                aviso,
+                text="Todavía no hay registros. Entrá a la configuración con la tuerca.",
+                bg=BG,
+                fg=FG_DIM,
+                font=("Segoe UI", 10),
+            ).pack(anchor="w")
+            return
+
+        for fila in filas:
+            etiqueta = self._tarjeta(fila)
+            self._pedir_contadores(fila, etiqueta)
+
+    # ---------- comprobantes pendientes del servidor ----------
+    def _pedir_contadores(self, fila, etiqueta):
+        """Consulta en segundo plano los pendientes y actualiza la tarjeta.
+
+        Si hay alguna factura o boleta pendiente, encadena la descarga del zip
+        de comprobantes desde SUNAT y, al terminar, refresca la lista.
+        """
+        link_servidor = (fila["link_servidor"] or "").strip()
+        if not link_servidor:
+            return
+
+        def trabajo():
+            datos = servidor.listar_comprobantes_pendientes(link_servidor)
+            try:
+                self.after(0, lambda: self._mostrar_contadores(etiqueta, datos))
+            except tk.TclError:
+                return  # la vista se destruyó mientras se consultaba
+
+            facturas = (datos or {}).get("facturas") or {}
+            boletas = (datos or {}).get("boletas") or {}
+            if not (
+                (facturas.get("contador") or 0) > 0 or (boletas.get("contador") or 0) > 0
+            ):
+                return
+            if link_servidor in self._descargados:
+                return  # ya se bajó en esta sesión de la vista
+
+            self._descargados.add(link_servidor)
+            print(f"[descarga] {link_servidor} tiene pendientes, bajando zip…", flush=True)
+            ok, mensaje = servidor.descargar_zip_comprobantes(
+                link_servidor, fila["carpeta_sunat"]
+            )
+            print(f"[descarga] {link_servidor} -> ok={ok} mensaje={mensaje!r}", flush=True)
+            if not ok:
+                return  # sin zip nuevo no hay que redibujar
+            try:
+                self.after(0, self.recargar)
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=trabajo, daemon=True).start()
+
+    def _mostrar_contadores(self, etiqueta, datos):
+        if not etiqueta.winfo_exists() or not datos:
+            return
+        facturas = (datos.get("facturas") or {}).get("contador", 0)
+        boletas = (datos.get("boletas") or {}).get("contador", 0)
+        etiqueta.configure(text=f"{facturas} Facturas, {boletas} Boletas")
+
+    def _tarjeta(self, fila):
+        nombre_comun = (fila["nombre_comun"] or "").strip()
+        razon_social = (fila["razon_social"] or "").strip()
+        titulo = nombre_comun or razon_social or "(sin nombre)"
+
+        tarjeta = tk.Frame(self.lista, bg=PANEL, cursor="hand2")
+        tarjeta.pack(fill="x", pady=(0, 8))
+
+        interior = tk.Frame(tarjeta, bg=PANEL)
+        interior.pack(fill="x", padx=14, pady=11)
+
+        ico_persona = tk.Label(
+            interior, text=glifo("usuario"), font=fuente_iconos(20), bg=PANEL, fg=FG_DIM
+        )
+        ico_persona.pack(side="left", padx=(0, 12))
+
+        texto = tk.Frame(interior, bg=PANEL)
+        texto.pack(side="left", fill="x", expand=True)
+
+        chevron = tk.Label(
+            interior, text=glifo("flecha"), font=fuente_iconos(20), bg=PANEL, fg=FG_DIM
+        )
+        chevron.pack(side="right", padx=(8, 0))
+
+        # contadores de pendientes: quedan a la izquierda del chevron. Al inicio
+        # van vacíos; se llenan cuando responde el servidor.
+        lbl_contadores = tk.Label(
+            interior, text="", bg=PANEL, fg=FG_DIM, font=("Segoe UI", 9), anchor="e"
+        )
+        lbl_contadores.pack(side="right")
+
+        lbl_titulo = tk.Label(
+            texto, text=titulo, bg=PANEL, fg=FG, font=("Segoe UI Semibold", 12), anchor="w"
+        )
+        lbl_titulo.pack(fill="x")
+        lbl_ruc = tk.Label(
+            texto,
+            text=f"RUC {fila['ruc']}",
+            bg=PANEL,
+            fg=FG_DIM,
+            font=("Segoe UI", 10),
+            anchor="w",
+        )
+        lbl_ruc.pack(fill="x", pady=(4, 0))
+        lbl_razon = tk.Label(
+            texto, text=razon_social, bg=PANEL, fg=FG_DIM, font=("Segoe UI", 10), anchor="w"
+        )
+        lbl_razon.pack(fill="x")
+
+        widgets = (
+            tarjeta,
+            interior,
+            texto,
+            ico_persona,
+            lbl_contadores,
+            chevron,
+            lbl_titulo,
+            lbl_ruc,
+            lbl_razon,
+        )
+        for widget in widgets:
+            widget.bind("<Button-1>", lambda _e, i=fila["id"]: self.al_abrir_registro(i))
+            widget.bind("<MouseWheel>", self._rueda)
+            widget.bind(
+                "<Enter>",
+                lambda _e, ws=widgets, c=chevron: (
+                    [w.configure(bg=PANEL_2) for w in ws],
+                    c.configure(fg=FG),
+                ),
+            )
+            widget.bind(
+                "<Leave>",
+                lambda _e, ws=widgets, c=chevron: (
+                    [w.configure(bg=PANEL) for w in ws],
+                    c.configure(fg=FG_DIM),
+                ),
+            )
+        return lbl_contadores
+
+
+class App(VentanaBase):
+    """Ventana principal con las vistas de inicio, configuración y servidor."""
+
+    def __init__(self):
+        super().__init__(
+            titulo="Ventana SUNAT",
+            ancho=1060,
+            alto=700,
+            min_ancho=900,
+            min_alto=560,
+        )
+        self.store = Store(DB_PATH)
+
+        self.vista_inicio = VistaInicio(
+            self.cuerpo,
+            self.store,
+            al_abrir_config=self.mostrar_config,
+            al_abrir_registro=self.abrir_registro,
+        )
+        self.vista_config = VistaConfig(
+            self.cuerpo, self.store, al_volver=self.mostrar_inicio
+        )
+        self.vista_servidor = VistaServidor(
+            self.cuerpo, self.store, al_volver=self.mostrar_inicio
+        )
+
+        self._vista_actual = None
+        self._mostrar(self.vista_inicio)
+
+    # ---------- navegación ----------
+    def _mostrar(self, vista):
+        if self._vista_actual is vista:
+            return
+        if self._vista_actual is not None:
+            self._vista_actual.pack_forget()
+        vista.pack(fill="both", expand=True)
+        self._vista_actual = vista
+
+    def mostrar_config(self):
+        self.vista_config.recargar()
+        self.poner_titulo("Ventana SUNAT — Configuración")
+        self._mostrar(self.vista_config)
+
+    def mostrar_inicio(self):
+        self.vista_inicio.recargar()
+        self.poner_titulo("Ventana SUNAT")
+        self._mostrar(self.vista_inicio)
+
+    def abrir_registro(self, id_):
+        """Al elegir un contribuyente: abre su vista de servidor."""
+        registro = self.store.obtener(id_)
+        if not registro:
+            return
+        self.vista_servidor.mostrar(registro)
+        self.poner_titulo("Ventana SUNAT — Servidor")
+        self._mostrar(self.vista_servidor)
+
+    def cerrar(self):
+        """Cierra la app matando todo lo que haya quedado escuchando en el 9000."""
+        self.vista_servidor.detener_vigia()
+        servidor.detener_servidor()
+        self.store.cerrar()
+        super().cerrar()
+
+
+if __name__ == "__main__":
+    App().mainloop()
