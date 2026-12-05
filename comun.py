@@ -3,7 +3,7 @@
 
 La ventana no usa el marco clásico de Windows: dibuja su propio borde de 1 px,
 su barra de título con los botones minimizar / maximizar / cerrar y esquinas
-redondeadas de 15 px.
+redondeadas de 9 px.
 """
 
 import ctypes
@@ -32,12 +32,13 @@ HOVER = "#3a3a45"
 
 ALTO_BARRA = 40  # alto de la barra de título propia
 BORDE = 1  # grosor del borde visible de la ventana
-RADIO_ESQUINA = 15  # radio de las esquinas redondeadas
+RADIO_ESQUINA = 9  # radio de las esquinas redondeadas
 GROSOR_AGARRE = 5  # zona invisible en los bordes para redimensionar
 
 # ---------------- íconos (Tabler Icons) ----------------
 FUENTE_ICONOS = "tabler-icons"
 ARCHIVO_ICONOS = APP_DIR / "assets" / "tabler-icons.ttf"
+ARCHIVO_ICONO = APP_DIR / "assets" / "robot2.ico"  # ícono de la app
 GLIFOS = {
     "settings": "\ueb20",
     "arrow-left": "\uea19",
@@ -58,6 +59,7 @@ GLIFOS = {
     "rotar": "\ueb16",
     "recargar": "\uf3ae",
     "datos": "\uea88",
+    "descarga": "\uea96",
     "bandeja": "\ueac4",
     "enlace": "\ueade",
     "pc": "\uea89",
@@ -87,6 +89,7 @@ GLIFOS_ALT = {
     "rotar": "\u21bb",
     "recargar": "\u21bb",
     "datos": "\U0001f5c4",
+    "descarga": "\u2b07",
     "bandeja": "\U0001f4e5",
     "enlace": "\u2197",
     "pc": "\U0001f5a5",
@@ -215,11 +218,22 @@ SWP_NOZORDER = 0x0004
 SWP_FRAMECHANGED = 0x0020
 SPI_GETWORKAREA = 0x0030
 
+# Identificador propio del proceso (AppUserModelID). Si no se fija, al lanzar
+# desde Git Bash / cmd el proceso hereda el AUMID del shell y la barra de
+# tareas muestra el ícono de la consola en vez del de la app.
+AUMID = "Karl.VentanaSunat.App"
+
 if IS_WINDOWS:
     from ctypes import wintypes
 
     _user32 = ctypes.windll.user32
     _gdi32 = ctypes.windll.gdi32
+    _shell32 = ctypes.windll.shell32
+
+    # se fija una sola vez, al importar el módulo (antes de crear la ventana)
+    _shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [ctypes.c_wchar_p]
+    _shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+    _shell32.SetCurrentProcessExplicitAppUserModelID(AUMID)
     _get_long = getattr(_user32, "GetWindowLongPtrW", _user32.GetWindowLongW)
     _set_long = getattr(_user32, "SetWindowLongPtrW", _user32.SetWindowLongW)
 
@@ -391,14 +405,17 @@ class VentanaBase(tk.Tk):
         self._maximizado = False
         self._geo_previa = None
         self._redondeo = None
+        self._region_actual = None
         self._resize_borde = None
         self._restaurando = False
+        self._nudge_barra = True  # empujón único a la barra de tareas al arrancar
         self._off_x = self._off_y = 0
 
         self.title(titulo)
         self.minsize(min_ancho + 2 * BORDE, min_alto + 2 * BORDE)
         self.configure(bg=BORDER)  # el borde visible de 1 px
         self._centrar(ancho, alto)
+        self._poner_icono()
 
         crear_estilos()
         self.marco = tk.Frame(self, bg=BG)
@@ -454,6 +471,19 @@ class VentanaBase(tk.Tk):
 
     def poner_titulo(self, texto):
         self.lbl_titulo.configure(text=texto)
+
+    def _poner_icono(self):
+        """Ícono de la app (barra de tareas y Alt+Tab) desde assets/robot.ico.
+
+        Se reaplica al restaurar porque alternar overrideredirect al minimizar
+        vuelve a reescribir los estilos de la ventana.
+        """
+        if not ARCHIVO_ICONO.exists():
+            return
+        try:
+            self.iconbitmap(str(ARCHIVO_ICONO))
+        except tk.TclError:
+            pass
 
     # ---------- mover / redimensionar ----------
     def _iniciar_arrastre(self, evento):
@@ -564,6 +594,7 @@ class VentanaBase(tk.Tk):
             if self._geo_previa:
                 self.geometry(self._geo_previa)
             self.after(80, self._activar)
+        self._poner_icono()
         self.after(30, self._aplicar_estilo_ventana)
         self.after(220, self._aplicar_estilo_ventana)
 
@@ -598,6 +629,15 @@ class VentanaBase(tk.Tk):
         _user32.SetWindowPos(
             h, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
         )
+        if self._nudge_barra:
+            # Con overrideredirect la barra de tareas no crea el botón hasta que
+            # la ventana se vuelve a mostrar, aunque ya tenga WS_EX_APPWINDOW.
+            # Un único ocultar/volver a mostrar al arrancar la «empuja» a
+            # registrarlo (si se hiciera en cada <Map> la ventana parpadearía).
+            self._nudge_barra = False
+            self.withdraw()
+            self.after(20, self.deiconify)
+        self._region_actual = None  # cambió el frame: hay que rehacer la región
         self._recortar_esquinas()
 
     def _recortar_esquinas(self):
@@ -612,6 +652,13 @@ class VentanaBase(tk.Tk):
         # la ventana de 1 px y se vería vacía. Se espera a un tamaño válido.
         if ancho < 120 or alto < 120:
             return
+        # SetWindowRgn dispara un <Configure> en la propia ventana, que vuelve a
+        # pedir el recorte: sin este control el ciclo se repite sin fin y la
+        # ventana se repinta entera cada pocos milisegundos (se ve como un
+        # «refresco» constante). Solo se rehace la región si el tamaño cambió.
+        if (ancho, alto) == self._region_actual:
+            return
+        self._region_actual = (ancho, alto)
         if self._maximizado:
             region = _gdi32.CreateRectRgn(0, 0, ancho + 1, alto + 1)
         else:
@@ -620,7 +667,11 @@ class VentanaBase(tk.Tk):
             )
         _user32.SetWindowRgn(h, region, True)
 
-    def _programar_redondeo(self, _evento=None):
+    def _programar_redondeo(self, evento=None):
+        # los <Configure> de los hijos también llegan hasta acá (Tk mete el
+        # toplevel en los bindtags): solo interesa el tamaño de la ventana.
+        if evento is not None and evento.widget is not self:
+            return
         self._acomodar_agarres()
         if self._redondeo:
             self.after_cancel(self._redondeo)

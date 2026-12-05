@@ -5,7 +5,7 @@ Muestra los datos de la empresa y permite activar o detener su facturador.
 Activar busca el «facturadorApp*.jar» en la carpeta SUNAT y lo levanta con
 `java -jar <jar> server prod.yaml` en segundo plano. Como Java tarda en quedar
 operativo, el estado pasa a «Levantando servidor» y una sonda hace POST a
-/api/ActualizarPantalla.htm cada 15 s hasta que responde: ahí recién pasa a
+/api/ActualizarPantalla.htm cada 5 s hasta que responde: ahí recién pasa a
 «Activo». Un puerto 9000 abierto no alcanza, porque Java puede tenerlo tomado
 mientras todavía inicializa.
 """
@@ -35,7 +35,7 @@ from comun import (
 )
 
 INTERVALO_ESTADO_MS = 1500  # cada cuánto se revisa si el proceso sigue vivo
-INTERVALO_SONDA_MS = 15000  # cada cuánto se prueba el POST mientras levanta
+INTERVALO_SONDA_MS = 5000  # cada cuánto se prueba el POST mientras levanta
 INTERVALO_SPINNER_MS = 140  # velocidad del spinner de «Levantando servidor»
 ESPERA_ENVIO_MS = 5000  # pausa entre comprobante y comprobante en «Enviar todo»
 ACEPTADO = "Enviado y Aceptado por SUNAT"
@@ -326,7 +326,7 @@ class VistaServidor(ttk.Frame):
         if etiqueta is None:
             return
         if enviado:
-            etiqueta.configure(text=f"En BD · {enviado['mensaje']}", fg=OK)
+            etiqueta.configure(text=enviado["mensaje"], fg=OK)
             cab["_fecha_envio"] = enviado["fecha_envio"]
             # ya aceptado por SUNAT: su botón Enviar no debe mostrarse
             cab["_aceptado"] = enviado["mensaje"] == ACEPTADO
@@ -645,8 +645,21 @@ class VistaServidor(ttk.Frame):
         self._mensaje(mensaje, OK if ok else DANGER)
 
     def abrir_bandeja(self):
-        ok, mensaje = bandeja.abrir_bandeja()
-        self._mensaje(mensaje, OK if ok else DANGER)
+        """Vacía y refresca la bandeja y la abre en el navegador.
+
+        Los dos POST al facturador se hacen en segundo plano para no congelar
+        la ventana mientras el servidor responde.
+        """
+        self._mensaje("Preparando la bandeja del facturador…")
+
+        def trabajo():
+            ok, mensaje = bandeja.abrir_bandeja()
+            try:
+                self.after(0, lambda: self._mensaje(mensaje, OK if ok else DANGER))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=trabajo, daemon=True).start()
 
     def _mensaje(self, texto, color=FG_DIM):
         self.lbl_mensaje.configure(text=texto, fg=color)

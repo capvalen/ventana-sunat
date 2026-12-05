@@ -2,11 +2,17 @@
 """Almacenamiento local persistente (SQLite) de los contribuyentes."""
 
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
-DB_PATH = APP_DIR / "datos_sunat.db"
+if getattr(sys, "frozen", False):
+    # empaquetado con PyInstaller: la base se guarda junto al .exe, no en el
+    # directorio temporal (que se borra al cerrar la app).
+    DB_PATH = Path(sys.executable).resolve().parent / "datos_sunat.db"
+else:
+    DB_PATH = APP_DIR / "datos_sunat.db"
 
 
 class Store:

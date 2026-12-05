@@ -1,2 +1,7 @@
 __pycache__
 __pycache__/*
+datos_sunat.db
+out_build/*
+build/*
+dist/*
+b_tmp/*

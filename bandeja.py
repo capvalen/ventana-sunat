@@ -77,13 +77,14 @@ def preparar_bandeja(timeout: int = servidor.TIEMPO_LIMITE):
 
 
 def abrir_bandeja():
-    """Abre la bandeja en el navegador predeterminado.
+    """Vacía la bandeja, la refresca y recién ahí la abre en el navegador.
 
-    No hace el POST: de eso se encarga la sonda de «Activar servidor», que ya lo
-    viene haciendo cada 15 s hasta que el facturador queda operativo.
+    Al hacer clic: primero `EliminarBandeja`, luego `ActualizarPantalla` y por
+    último el navegador predeterminado.
     """
+    ok, mensaje = preparar_bandeja()
     try:
         os.startfile(URL_BANDEJA)
     except OSError as error:
         return False, f"No se pudo abrir el navegador: {error}"
-    return True, f"Abriendo {URL_BANDEJA}"
+    return ok, mensaje

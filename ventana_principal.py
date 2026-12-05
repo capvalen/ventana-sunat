@@ -18,6 +18,7 @@ from comun import (
     BG,
     FG,
     FG_DIM,
+    OK,
     PANEL,
     PANEL_2,
     BotonIcono,
@@ -161,15 +162,16 @@ class VistaInicio(ttk.Frame):
             return
 
         for fila in filas:
-            etiqueta = self._tarjeta(fila)
-            self._pedir_contadores(fila, etiqueta)
+            tarjeta = self._tarjeta(fila)
+            self._pedir_contadores(fila, tarjeta)
 
     # ---------- comprobantes pendientes del servidor ----------
-    def _pedir_contadores(self, fila, etiqueta):
+    def _pedir_contadores(self, fila, tarjeta):
         """Consulta en segundo plano los pendientes y actualiza la tarjeta.
 
         Si hay alguna factura o boleta pendiente, encadena la descarga del zip
-        de comprobantes desde SUNAT y, al terminar, refresca la lista.
+        de comprobantes desde SUNAT y, al terminar, avisa cuántos .cab quedaron
+        en la carpeta donde se descomprimió.
         """
         link_servidor = (fila["link_servidor"] or "").strip()
         if not link_servidor:
@@ -178,7 +180,7 @@ class VistaInicio(ttk.Frame):
         def trabajo():
             datos = servidor.listar_comprobantes_pendientes(link_servidor)
             try:
-                self.after(0, lambda: self._mostrar_contadores(etiqueta, datos))
+                self.after(0, lambda: self._mostrar_contadores(tarjeta, datos))
             except tk.TclError:
                 return  # la vista se destruyó mientras se consultaba
 
@@ -198,20 +200,32 @@ class VistaInicio(ttk.Frame):
             )
             print(f"[descarga] {link_servidor} -> ok={ok} mensaje={mensaje!r}", flush=True)
             if not ok:
-                return  # sin zip nuevo no hay que redibujar
+                return  # sin zip nuevo no hay nada que avisar
+
+            cantidad = len(servidor.leer_cabs(fila["carpeta_sunat"]))
             try:
-                self.after(0, self.recargar)
+                self.after(0, lambda: self._mostrar_descarga(tarjeta, cantidad))
+                self.after(0, lambda: self._pedir_contadores(fila, tarjeta))
             except tk.TclError:
                 pass
 
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _mostrar_contadores(self, etiqueta, datos):
+    def _mostrar_contadores(self, tarjeta, datos):
+        etiqueta = tarjeta["contadores"]
         if not etiqueta.winfo_exists() or not datos:
             return
         facturas = (datos.get("facturas") or {}).get("contador", 0)
         boletas = (datos.get("boletas") or {}).get("contador", 0)
         etiqueta.configure(text=f"{facturas} Facturas, {boletas} Boletas")
+
+    def _mostrar_descarga(self, tarjeta, cantidad):
+        """Avisa en la tarjeta cuántos comprobantes .cab dejó la descompresión."""
+        aviso = tarjeta["aviso"]
+        if not aviso.winfo_exists():
+            return
+        tarjeta["texto_aviso"].configure(text=f"Descargado {cantidad} comprobantes")
+        aviso.pack(anchor="e", pady=(3, 0))
 
     def _tarjeta(self, fila):
         nombre_comun = (fila["nombre_comun"] or "").strip()
@@ -237,12 +251,27 @@ class VistaInicio(ttk.Frame):
         )
         chevron.pack(side="right", padx=(8, 0))
 
-        # contadores de pendientes: quedan a la izquierda del chevron. Al inicio
-        # van vacíos; se llenan cuando responde el servidor.
+        # bloque derecho (a la izquierda del chevron): los contadores de
+        # pendientes y, justo debajo, el aviso de descarga.
+        bloque = tk.Frame(interior, bg=PANEL)
+        bloque.pack(side="right")
+
+        # contadores de pendientes: al inicio van vacíos; se llenan cuando
+        # responde el servidor.
         lbl_contadores = tk.Label(
-            interior, text="", bg=PANEL, fg=FG_DIM, font=("Segoe UI", 9), anchor="e"
+            bloque, text="", bg=PANEL, fg=FG_DIM, font=("Segoe UI", 9), anchor="e"
         )
-        lbl_contadores.pack(side="right")
+        lbl_contadores.pack(anchor="e")
+
+        # aviso de descarga: icono + «Descargado N comprobantes» en verde. No se
+        # empaqueta hasta que el zip terminó de bajar y descomprimirse.
+        aviso = tk.Frame(bloque, bg=PANEL)
+        ico_descarga = tk.Label(
+            aviso, text=glifo("descarga"), font=fuente_iconos(15), bg=PANEL, fg=OK
+        )
+        ico_descarga.pack(side="left", padx=(0, 5))
+        lbl_aviso = tk.Label(aviso, text="", bg=PANEL, fg=OK, font=("Segoe UI", 9))
+        lbl_aviso.pack(side="left")
 
         lbl_titulo = tk.Label(
             texto, text=titulo, bg=PANEL, fg=FG, font=("Segoe UI Semibold", 12), anchor="w"
@@ -267,7 +296,11 @@ class VistaInicio(ttk.Frame):
             interior,
             texto,
             ico_persona,
+            bloque,
             lbl_contadores,
+            aviso,
+            ico_descarga,
+            lbl_aviso,
             chevron,
             lbl_titulo,
             lbl_ruc,
@@ -290,7 +323,7 @@ class VistaInicio(ttk.Frame):
                     c.configure(fg=FG_DIM),
                 ),
             )
-        return lbl_contadores
+        return {"contadores": lbl_contadores, "aviso": aviso, "texto_aviso": lbl_aviso}
 
 
 class App(VentanaBase):
