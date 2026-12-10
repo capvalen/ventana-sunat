@@ -46,13 +46,14 @@ ACTIVO = "Activo"
 
 # columnas de la tabla de comprobantes: (título, x relativo, ancho relativo)
 COLUMNAS_CABS = (
-    ("Documento", 0.00, 0.14),
-    ("Comprobante", 0.14, 0.22),
-    ("Situación", 0.36, 0.48),
+    ("N°", 0.00, 0.06),
+    ("Documento", 0.06, 0.13),
+    ("Comprobante", 0.19, 0.20),
+    ("Situación", 0.39, 0.45),
     ("", 0.84, 0.16),
 )
 ALTO_ENCABEZADO = 30
-ALTO_FILA = 36
+ALTO_FILA = 52
 
 
 class VistaServidor(ttk.Frame):
@@ -212,7 +213,7 @@ class VistaServidor(ttk.Frame):
             "<Configure>",
             lambda e: self.lienzo_cabs.itemconfigure(ventana, width=e.width),
         )
-        self._enlazar_rueda(self.lista_cabs, self._rueda_cabs)
+        self._enlazar_rueda(self.lienzo_cabs, self._rueda_cabs)
         self._crear_encabezado_tabla()
 
     def _rejilla(self, fondo, altura):
@@ -287,6 +288,7 @@ class VistaServidor(ttk.Frame):
                 text="No hay archivos .cab en sunat_archivos\\sfs\\DATA.",
                 bg=BG, fg=FG_DIM, font=("Segoe UI", 9),
             ).pack(anchor="w", padx=12, pady=10)
+            self._enlazar_rueda(self.lienzo_cabs, self._rueda_cabs)
             return
 
         enviados = self.store.comprobantes(self.registro["ruc"])
@@ -295,21 +297,27 @@ class VistaServidor(ttk.Frame):
             f"{len([c for c in self._cabs if c['num_docu'] in enviados])} ya en BD",
             flush=True,
         )
-        for cab in self._cabs:
-            cab["_fila"] = self._fila_cab(cab, enviados.get(cab["num_docu"]))
+        for numero, cab in enumerate(self._cabs, start=1):
+            cab["_fila"] = self._fila_cab(cab, enviados.get(cab["num_docu"]), numero)
 
-    def _fila_cab(self, cab, enviado):
-        """Una fila de la tabla, con su botón Enviar propio."""
+        # las filas nacen después de enlazar la rueda: hay que re-enlazarlas
+        self._enlazar_rueda(self.lienzo_cabs, self._rueda_cabs)
+
+    def _fila_cab(self, cab, enviado, numero):
+        """Una fila de la tabla, con su número correlativo y su botón Enviar."""
         fila = self._rejilla(PANEL, ALTO_FILA)
 
         self._celda(
-            fila, 0, cab["documento"], PANEL, FG, ("Segoe UI Semibold", 10), ALTO_FILA
+            fila, 0, str(numero), PANEL, FG_DIM, ("Segoe UI Semibold", 10), ALTO_FILA
         )
-        self._celda(fila, 1, cab["num_docu"], PANEL, FG, ("Segoe UI", 10), ALTO_FILA)
-        lbl_situacion = self._celda(fila, 2, "", PANEL, FG_DIM, ("Segoe UI", 9), ALTO_FILA)
+        self._celda(
+            fila, 1, cab["documento"], PANEL, FG, ("Segoe UI Semibold", 10), ALTO_FILA
+        )
+        self._celda(fila, 2, cab["num_docu"], PANEL, FG, ("Segoe UI", 10), ALTO_FILA)
+        lbl_situacion = self._celda(fila, 3, "", PANEL, FG_DIM, ("Segoe UI", 9), ALTO_FILA)
 
         boton = BotonIcono(fila, "bandeja", "Enviar", lambda: self.enviar_cab(cab))
-        self._ubicar(fila, 3, boton, ALTO_FILA - 8)
+        self._ubicar(fila, 4, boton, ALTO_FILA - 8)
         cab["_boton"] = boton
 
         cab["_situacion"] = lbl_situacion
@@ -435,6 +443,7 @@ class VistaServidor(ttk.Frame):
 
         self._enviando_todo = True
         self.btn_enviar_todo.configurar_texto("Enviando…")
+        self._aplicar_visibilidad_botones()  # oculta los botones de cada fila
         self._mensaje(f"Enviando {len(pendientes)} comprobante(s)…")
 
         def trabajo():
@@ -497,6 +506,7 @@ class VistaServidor(ttk.Frame):
     def _fin_enviar_todo(self):
         self._enviando_todo = False
         self.btn_enviar_todo.configurar_texto("Enviar todo")
+        self._aplicar_visibilidad_botones()  # vuelven los botones de cada fila
         self._mensaje("Envío masivo terminado.", OK)
 
     def _repartir_columnas(self, evento=None):
@@ -767,8 +777,10 @@ class VistaServidor(ttk.Frame):
         if estado is None:
             return  # la UI aún se está construyendo
         activo = estado.cget("text") == ACTIVO
+        # mientras corre «Enviar todo» los botones de cada fila se ocultan
+        individuales = activo and not self._enviando_todo
         for cab in self._cabs:
-            mostrar = activo and not cab.get("_aceptado")
+            mostrar = individuales and not cab.get("_aceptado")
             self._mostrar_boton(cab.get("_boton"), mostrar)
         self._mostrar_boton(getattr(self, "btn_enviar_todo", None), activo)
 

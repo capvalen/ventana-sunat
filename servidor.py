@@ -462,7 +462,7 @@ def activar_servidor(carpeta_sunat: str):
 
     proceso.nombre_jar = jar.name
     _procesos[_clave(carpeta)] = proceso
-    return True, f"Ejecutando: java -jar {jar.name} server {NOMBRE_CONFIG}"
+    return True, "Solicitando conexión con SUNAT."
 
 
 def pids_en_puerto(puerto: int = PUERTO_SERVIDOR):
