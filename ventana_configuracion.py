@@ -28,6 +28,8 @@ from comun import (
     icono,
     solo_digitos,
 )
+from config_env import get_env_value, set_env_value
+from servidor import patch_json, url_base
 
 
 class VistaConfig(ttk.Frame):
@@ -189,6 +191,32 @@ class VistaConfig(ttk.Frame):
         BotonIcono(acciones, "papelera", "Eliminar", self.eliminar, variante="danger").pack(
             fill="x", pady=4
         )
+
+        # --- claves de acceso (se guardan en .env, no en la base) ---
+        ttk.Separator(form, orient="horizontal").pack(fill="x", pady=(18, 12))
+        ttk.Label(
+            form,
+            text="Claves de acceso",
+            style="Panel.TLabel",
+            font=("Segoe UI Semibold", 12),
+        ).pack(anchor="w", pady=(0, 8))
+        ttk.Label(
+            form,
+            text="Se guardan en el archivo .env del proyecto.",
+            style="Estado.TLabel",
+        ).pack(anchor="w", pady=(0, 6))
+
+        self.entradas_env = {}
+        for clave, etiqueta in (("llave_php", "Llave PHP"), ("token_dni", "Token DNI")):
+            ttk.Label(form, text=etiqueta, style="Field.TLabel").pack(anchor="w", pady=(6, 3))
+            entrada = ttk.Entry(form)
+            entrada.pack(fill="x")
+            entrada.insert(0, get_env_value(clave))
+            self.entradas_env[clave] = entrada
+
+        BotonIcono(form, "guardar", "Guardar claves", self.guardar_claves, variante="accent").pack(
+            fill="x", pady=(10, 4)
+        )
         self._enlazar_rueda(form)
 
         self.lbl_estado = ttk.Label(raiz, text="", style="Estado.TLabel")
@@ -335,6 +363,47 @@ class VistaConfig(ttk.Frame):
         self.store.eliminar(self.id_actual)
         self.limpiar()
         self._estado("Registro eliminado.", DANGER_HI)
+
+    def guardar_claves(self):
+        valores = {c: e.get().strip() for c, e in self.entradas_env.items()}
+        if not all(valores.values()):
+            messagebox.showwarning("Claves incompletas", "Llave PHP y Token DNI son obligatorios.")
+            return
+        try:
+            for clave, valor in valores.items():
+                set_env_value(clave, valor)
+        except OSError as e:
+            messagebox.showerror("Error", f"No se pudieron guardar las claves en .env:\n{e}")
+            return
+
+        # El PATCH va al servidor del contribuyente cargado en el formulario.
+        base = url_base(self.campos["link_servidor"].get())
+        if not base:
+            messagebox.showwarning(
+                "Sin Link servidor",
+                "Claves guardadas en .env, pero no hay Link servidor cargado en el "
+                "formulario para sincronizarlas con el PHP.",
+            )
+            return
+
+        try:
+            status, cuerpo = patch_json(
+                f"{base}/php/actualizar_env.php",
+                {"llave": valores["llave_php"], "token": valores["token_dni"]},
+            )
+        except Exception as e:
+            messagebox.showerror(
+                "Error de conexión",
+                f"Claves guardadas en .env, pero no se pudo contactar {base}:\n{e}",
+            )
+            return
+
+        mensaje = (cuerpo or {}).get("mensaje") or f"El servidor respondió {status}."
+        if status == 200 and (cuerpo or {}).get("ok", True):
+            self._estado(f"Claves guardadas y sincronizadas: {mensaje}", OK)
+        else:
+            messagebox.showerror("El servidor rechazó las claves", mensaje)
+            self._estado(f"Claves guardadas en .env, pero el servidor respondió {status}.", DANGER_HI)
 
     def limpiar(self, _evento=None):
         for entrada in self.campos.values():

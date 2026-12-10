@@ -16,6 +16,7 @@ from almacen import DB_PATH, Store
 from comun import (
     ACCENT,
     BG,
+    BORDER,
     FG,
     FG_DIM,
     OK,
@@ -27,6 +28,7 @@ from comun import (
     glifo,
     icono,
 )
+from ventana_api import VistaApi
 from ventana_configuracion import VistaConfig
 from ventana_local import VistaServidor
 
@@ -111,8 +113,6 @@ class VistaInicio(ttk.Frame):
         tk.Label(
             encabezado, text="Contribuyentes", bg=BG, fg=FG, font=("Segoe UI Semibold", 13)
         ).pack(side="left")
-        self.lbl_resumen = tk.Label(self, text="", bg=BG, fg=FG_DIM, font=("Segoe UI", 9))
-        self.lbl_resumen.pack(anchor="w", pady=(1, 10))
 
         contenedor = tk.Frame(self, bg=BG)
         contenedor.pack(fill="both", expand=True)
@@ -145,9 +145,6 @@ class VistaInicio(ttk.Frame):
 
         filas = self.store.listar()
         total = len(filas)
-        self.lbl_resumen.configure(
-            text="Sin contribuyentes registrados" if not total else f"{total} registrado(s)"
-        )
 
         if not total:
             aviso = tk.Frame(self.lista, bg=BG)
@@ -326,6 +323,73 @@ class VistaInicio(ttk.Frame):
         return {"contadores": lbl_contadores, "aviso": aviso, "texto_aviso": lbl_aviso}
 
 
+class Pestana(tk.Frame):
+    """Pestaña propia: fondo suave, chevron y subrayado de acento al estar activa."""
+
+    def __init__(self, padre, titulo, al_elegir):
+        super().__init__(padre, bg=BG, cursor="hand2")
+        self.al_elegir = al_elegir
+        self.activa = False
+
+        self._fila = tk.Frame(self, bg=BG, cursor="hand2")
+        self._fila.pack(padx=14, pady=(8, 7))
+        self._flecha = tk.Label(
+            self._fila,
+            text=glifo("flecha"),
+            font=fuente_iconos(12),
+            bg=BG,
+            fg=BG,
+            cursor="hand2",
+        )
+        self._flecha.pack(side="left", padx=(0, 7))
+        self._texto = tk.Label(
+            self._fila,
+            text=titulo,
+            bg=BG,
+            fg=FG_DIM,
+            font=("Segoe UI Semibold", 10),
+            cursor="hand2",
+        )
+        self._texto.pack(side="left")
+        self._subrayado = tk.Frame(self, bg=BG, height=2)
+        self._subrayado.pack(fill="x")
+
+        for widget in (self, self._fila, self._flecha, self._texto):
+            widget.bind("<Button-1>", lambda _e: self.al_elegir())
+            widget.bind("<Enter>", self._entrar)
+            widget.bind("<Leave>", self._salir)
+
+    def marcar(self, activa: bool):
+        self.activa = activa
+        fondo = PANEL if activa else BG
+        self.configure(bg=fondo)
+        self._fila.configure(bg=fondo)
+        self._texto.configure(bg=fondo, fg=FG if activa else FG_DIM)
+        self._flecha.configure(bg=fondo, fg=ACCENT if activa else fondo)
+        self._subrayado.configure(bg=ACCENT if activa else BG)
+
+    def _entrar(self, _evento=None):
+        if self.activa:
+            return
+        self.configure(bg=PANEL)
+        self._fila.configure(bg=PANEL)
+        self._texto.configure(bg=PANEL, fg=FG)
+        self._flecha.configure(bg=PANEL, fg=PANEL)
+
+    def _salir(self, evento=None):
+        if self.activa:
+            return
+        # el <Leave> también llega al pasar de un hijo a otro: se ignora si el
+        # puntero sigue dentro de la pestaña.
+        if evento is not None:
+            bajo = self.winfo_containing(evento.x_root, evento.y_root)
+            if bajo is not None and (
+                bajo is self or str(bajo).startswith(str(self) + ".")
+            ):
+                return
+        self.marcar(False)
+
+
 class App(VentanaBase):
     """Ventana principal con las vistas de inicio, configuración y servidor."""
 
@@ -339,12 +403,38 @@ class App(VentanaBase):
         )
         self.store = Store(DB_PATH)
 
+        # pestañas principales: Contribuyentes y API Dnis y RUCs
+        self.area_pestanas = tk.Frame(self.cuerpo, bg=BG)
+        barra = tk.Frame(self.area_pestanas, bg=BG)
+        barra.pack(fill="x", padx=22, pady=(14, 0))
+        tk.Frame(self.area_pestanas, bg=BORDER, height=1).pack(fill="x")
+        self.contenido_pestanas = tk.Frame(self.area_pestanas, bg=BG)
+        self.contenido_pestanas.pack(fill="both", expand=True)
+
         self.vista_inicio = VistaInicio(
-            self.cuerpo,
+            self.contenido_pestanas,
             self.store,
             al_abrir_config=self.mostrar_config,
             al_abrir_registro=self.abrir_registro,
         )
+        self.vista_api = VistaApi(self.contenido_pestanas)
+
+        self._pestanas = {
+            "inicio": (
+                Pestana(barra, "Contribuyentes", lambda: self._elegir_pestana("inicio")),
+                self.vista_inicio,
+            ),
+            "api": (
+                Pestana(barra, "API Dnis y RUCs", lambda: self._elegir_pestana("api")),
+                self.vista_api,
+            ),
+        }
+        for pestana, _vista in self._pestanas.values():
+            pestana.pack(side="left", padx=(0, 4))
+
+        self._pestana_actual = None
+        self._elegir_pestana("inicio")
+
         self.vista_config = VistaConfig(
             self.cuerpo, self.store, al_volver=self.mostrar_inicio
         )
@@ -353,9 +443,20 @@ class App(VentanaBase):
         )
 
         self._vista_actual = None
-        self._mostrar(self.vista_inicio)
+        self._mostrar(self.area_pestanas)
 
     # ---------- navegación ----------
+    def _elegir_pestana(self, nombre):
+        if self._pestana_actual == nombre:
+            return
+        anterior = self._pestanas.get(self._pestana_actual)
+        if anterior:
+            anterior[1].pack_forget()
+        self._pestanas[nombre][1].pack(fill="both", expand=True)
+        for clave, (pestana, _vista) in self._pestanas.items():
+            pestana.marcar(clave == nombre)
+        self._pestana_actual = nombre
+
     def _mostrar(self, vista):
         if self._vista_actual is vista:
             return
@@ -371,8 +472,9 @@ class App(VentanaBase):
 
     def mostrar_inicio(self):
         self.vista_inicio.recargar()
+        self.vista_api.consultar()
         self.poner_titulo("Ventana SUNAT")
-        self._mostrar(self.vista_inicio)
+        self._mostrar(self.area_pestanas)
 
     def abrir_registro(self, id_):
         """Al elegir un contribuyente: abre su vista de servidor."""

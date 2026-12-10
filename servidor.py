@@ -13,6 +13,7 @@ import os
 import re
 import signal
 import subprocess
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -76,6 +77,33 @@ def post_json(url: str, carga: dict = None, timeout: int = TIEMPO_LIMITE):
         print(f"[POST] respuesta=ERROR {error!r}", flush=True)
         raise
     print(f"[POST] status={status} respuesta={texto}", flush=True)
+    try:
+        cuerpo = json.loads(texto) if texto.strip() else {}
+    except ValueError:
+        cuerpo = {}
+    return status, cuerpo
+
+
+def patch_json(url: str, carga: dict = None, timeout: int = TIEMPO_LIMITE):
+    """PATCH a la url y devuelve (status, json). El json es {} si no hay cuerpo.
+
+    Para códigos de error (400/403/500...) urllib lanza HTTPError, pero la
+    respuesta se puede leer igual: se devuelve (status, cuerpo) en vez de raise.
+    """
+    datos = json.dumps(carga).encode("utf-8") if carga is not None else b""
+    print(f"[PATCH] url={url}", flush=True)
+    print(f"[PATCH] json={json.dumps(carga) if carga is not None else '(sin cuerpo)'}", flush=True)
+    cabeceras = dict(CABECERAS_NAVEGADOR)
+    cabeceras["Content-Type"] = "application/json"
+    pedido = urllib.request.Request(url, data=datos, method="PATCH", headers=cabeceras)
+    try:
+        with urllib.request.urlopen(pedido, timeout=timeout) as respuesta:
+            status = respuesta.status
+            texto = respuesta.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        status = error.code
+        texto = error.read().decode("utf-8", "replace")
+    print(f"[PATCH] status={status} respuesta={texto!r}", flush=True)
     try:
         cuerpo = json.loads(texto) if texto.strip() else {}
     except ValueError:

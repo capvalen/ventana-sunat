@@ -5,3 +5,5 @@ out_build/*
 build/*
 dist/*
 b_tmp/*
+.env*
+datos_sunat.db
