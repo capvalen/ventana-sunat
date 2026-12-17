@@ -71,6 +71,7 @@ class VistaInicio(ttk.Frame):
 
         self._crear_cabecera()
         self._crear_lista()
+        self._crear_pie()
         self.recargar()
 
     # ---------- cabecera ----------
@@ -86,9 +87,6 @@ class VistaInicio(ttk.Frame):
         tk.Label(
             saludo, text=f"Hoy: {fecha_larga()}", bg=BG, fg=FG_DIM, font=("Segoe UI", 12)
         ).pack(anchor="w", pady=(3, 0))
-        tk.Label(
-            saludo, text=f"Versión {VERSION}", bg=BG, fg=FG_DIM, font=("Segoe UI", 10)
-        ).pack(anchor="w", pady=(2, 0))
 
         # botón de configuración (tuerca de Tabler Icons)
         engranaje = icono(
@@ -145,6 +143,12 @@ class VistaInicio(ttk.Frame):
         self.lienzo.yview_scroll(-int(evento.delta / 120), "units")
 
     # ---------- contenido ----------
+    def _crear_pie(self):
+        """Versión al final de la vista, debajo de la lista."""
+        tk.Label(
+            self, text=f"Versión {VERSION}", bg=BG, fg=FG_DIM, font=("Segoe UI", 9)
+        ).pack(anchor="e", pady=(8, 0))
+
     def recargar(self):
         """Vuelve a dibujar la lista desde la base de datos."""
         for hijo in self.lista.winfo_children():

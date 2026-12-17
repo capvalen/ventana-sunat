@@ -17,6 +17,7 @@ from datetime import datetime
 from tkinter import ttk
 
 import bandeja
+import ocurrencias
 import servidor
 from comun import (
     ACCENT,
@@ -465,6 +466,7 @@ class VistaServidor(ttk.Frame):
                     ).start()
             return
 
+        self._registrar_ocurrencia(cab, estado, mensaje)
         if estado == "aviso":
             # GenerarComprobante dio un mensaje: se muestra y no se sigue
             print(f"[enviar] aviso de GenerarComprobante -> {cab['num_docu']}", flush=True)
@@ -473,6 +475,19 @@ class VistaServidor(ttk.Frame):
 
         print(f"[enviar] no se guardó (error) -> {cab['num_docu']}", flush=True)
         self._marcar_situacion(cab, mensaje)
+
+    def _registrar_ocurrencia(self, cab, estado, mensaje):
+        """Guarda en el .txt diario las fallas/avisos de un comprobante."""
+        registro = self.registro or {}
+        razon = ""
+        try:
+            razon = (registro["razon_social"] or "").strip()
+        except (KeyError, IndexError, TypeError):
+            pass
+        ocurrencias.registrar(
+            f"RUC {cab['ruc']} {razon} | {cab['documento']} {cab['num_docu']} | "
+            f"{estado}: {mensaje}"
+        )
 
     def _marcar_situacion(self, cab, mensaje):
         """Pinta el error en la fila sin tocar el label bajo el estado."""
@@ -567,6 +582,11 @@ class VistaServidor(ttk.Frame):
         ok, mensaje = servidor.actualizar_registros_db(link, aceptados)
         print(f"[cierre] actualizarRegistrosDB -> ok={ok} mensaje={mensaje!r}", flush=True)
         if not ok:
+            razon = (registro["razon_social"] or "").strip()
+            ocurrencias.registrar(
+                f"RUC {registro['ruc']} {razon} | cierre: {', '.join(aceptados)} | "
+                f"error: {mensaje}"
+            )
             return
 
         movidos, faltantes = servidor.mover_a_backup(
