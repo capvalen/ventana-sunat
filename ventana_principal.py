@@ -31,6 +31,7 @@ from comun import (
 from ventana_api import VistaApi
 from ventana_configuracion import VistaConfig
 from ventana_local import VistaServidor
+from version import VERSION
 
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MESES = (
@@ -65,6 +66,8 @@ class VistaInicio(ttk.Frame):
         self.al_abrir_registro = al_abrir_registro
         # links ya descargados: evita volver a bajar el zip en cada recarga
         self._descargados = set()
+        # aviso de descarga ya mostrado por link, para conservarlo al volver
+        self._descargas = {}
 
         self._crear_cabecera()
         self._crear_lista()
@@ -81,8 +84,11 @@ class VistaInicio(ttk.Frame):
             anchor="w"
         )
         tk.Label(
-            saludo, text=fecha_larga(), bg=BG, fg=FG_DIM, font=("Segoe UI", 12)
+            saludo, text=f"Hoy: {fecha_larga()}", bg=BG, fg=FG_DIM, font=("Segoe UI", 12)
         ).pack(anchor="w", pady=(3, 0))
+        tk.Label(
+            saludo, text=f"Versión {VERSION}", bg=BG, fg=FG_DIM, font=("Segoe UI", 10)
+        ).pack(anchor="w", pady=(2, 0))
 
         # botón de configuración (tuerca de Tabler Icons)
         engranaje = icono(
@@ -101,6 +107,7 @@ class VistaInicio(ttk.Frame):
     def _refrescar_todo(self):
         """Refrescar manual: permite volver a descargar de cada servidor."""
         self._descargados.clear()
+        self._descargas.clear()
         self.recargar()
 
     # ---------- lista ----------
@@ -201,7 +208,7 @@ class VistaInicio(ttk.Frame):
 
             cantidad = len(servidor.leer_cabs(fila["carpeta_sunat"]))
             try:
-                self.after(0, lambda: self._mostrar_descarga(tarjeta, cantidad))
+                self.after(0, lambda: self._mostrar_descarga(tarjeta, link_servidor, cantidad))
                 self.after(0, lambda: self._pedir_contadores(fila, tarjeta))
             except tk.TclError:
                 pass
@@ -216,8 +223,9 @@ class VistaInicio(ttk.Frame):
         boletas = (datos.get("boletas") or {}).get("contador", 0)
         etiqueta.configure(text=f"{facturas} Facturas, {boletas} Boletas")
 
-    def _mostrar_descarga(self, tarjeta, cantidad):
+    def _mostrar_descarga(self, tarjeta, link_servidor, cantidad):
         """Avisa en la tarjeta cuántos comprobantes .cab dejó la descompresión."""
+        self._descargas[link_servidor] = cantidad
         aviso = tarjeta["aviso"]
         if not aviso.winfo_exists():
             return
@@ -269,6 +277,13 @@ class VistaInicio(ttk.Frame):
         ico_descarga.pack(side="left", padx=(0, 5))
         lbl_aviso = tk.Label(aviso, text="", bg=PANEL, fg=OK, font=("Segoe UI", 9))
         lbl_aviso.pack(side="left")
+
+        link_servidor = (fila["link_servidor"] or "").strip()
+        if link_servidor in self._descargas:
+            lbl_aviso.configure(
+                text=f"Descargado {self._descargas[link_servidor]} comprobantes"
+            )
+            aviso.pack(anchor="e", pady=(3, 0))
 
         lbl_titulo = tk.Label(
             texto, text=titulo, bg=PANEL, fg=FG, font=("Segoe UI Semibold", 12), anchor="w"

@@ -75,6 +75,8 @@ class VistaServidor(ttk.Frame):
         self._arrancado = False
         self._avanzado = False
         self._enviando_todo = False
+        self._orden_col = 0
+        self._orden_desc = False
         self._crear_ui()
 
     # ---------- interfaz ----------
@@ -250,9 +252,40 @@ class VistaServidor(ttk.Frame):
     def _crear_encabezado_tabla(self):
         fila = self._rejilla(PANEL_2, ALTO_ENCABEZADO)
         for i, (titulo, _x, _a) in enumerate(COLUMNAS_CABS):
-            self._celda(
-                fila, i, titulo, PANEL_2, FG_DIM, ("Segoe UI Semibold", 9), ALTO_ENCABEZADO
+            texto = titulo
+            ordenable = i < len(COLUMNAS_CABS) - 1
+            if ordenable and self._orden_col == i:
+                texto = f"{titulo} {'▼' if self._orden_desc else '▲'}"
+            etiqueta = self._celda(
+                fila, i, texto, PANEL_2, FG_DIM, ("Segoe UI Semibold", 9), ALTO_ENCABEZADO
             )
+            if ordenable:
+                etiqueta.configure(cursor="hand2")
+                etiqueta.bind("<Button-1>", lambda _e, c=i: self._ordenar_por(c))
+
+    def _ordenar_por(self, columna):
+        """Clic en la cabecera: ordena por esa columna y alterna asc/desc."""
+        if self._orden_col == columna:
+            self._orden_desc = not self._orden_desc
+        else:
+            self._orden_col = columna
+            self._orden_desc = False
+        self._ordenar_cabs()
+        self._dibujar_tabla()
+        self.lienzo_cabs.yview_moveto(0)
+
+    def _clave_orden(self, cab):
+        columna = self._orden_col
+        if columna == 0:
+            return cab.get("_orden", 0)
+        if columna == 1:
+            return (cab.get("documento", ""), cab.get("num_docu", ""))
+        if columna == 2:
+            return cab.get("num_docu", "")
+        return (cab.get("_sit_texto") or "").lower()
+
+    def _ordenar_cabs(self):
+        self._cabs.sort(key=self._clave_orden, reverse=self._orden_desc)
 
     # ---------- comprobantes: filas ----------
     def _rueda_cabs(self, evento):
@@ -272,9 +305,6 @@ class VistaServidor(ttk.Frame):
         """
         if not self.registro:
             return
-        for hijo in self.lista_cabs.winfo_children():
-            hijo.destroy()
-        self._crear_encabezado_tabla()
 
         carpeta = (self.registro["carpeta_sunat"] or "").strip()
         self._cabs = servidor.leer_cabs(carpeta)
@@ -282,47 +312,66 @@ class VistaServidor(ttk.Frame):
             text=f"{len(self._cabs)} comprobante(s)" if self._cabs else "Sin comprobantes"
         )
 
+        if self._cabs:
+            enviados = self.store.comprobantes(self.registro["ruc"])
+            print(
+                f"[escaneo] {len(self._cabs)} en carpeta, "
+                f"{len([c for c in self._cabs if c['num_docu'] in enviados])} ya en BD",
+                flush=True,
+            )
+            for orden, cab in enumerate(self._cabs, start=1):
+                cab["_orden"] = orden
+                self._pintar_situacion(cab, enviados.get(cab["num_docu"]))
+
+        self._ordenar_cabs()
+        self._dibujar_tabla()
+
+    def _dibujar_tabla(self):
+        """Redibuja cabecera y filas desde `self._cabs` (respetando el orden)."""
+        for hijo in self.lista_cabs.winfo_children():
+            hijo.destroy()
+        for cab in self._cabs:
+            cab["_situacion"] = None
+            cab["_boton"] = None
+
+        self._crear_encabezado_tabla()
+
         if not self._cabs:
             tk.Label(
                 self.lista_cabs,
                 text="No hay archivos .cab en sunat_archivos\\sfs\\DATA.",
                 bg=BG, fg=FG_DIM, font=("Segoe UI", 9),
             ).pack(anchor="w", padx=12, pady=10)
-            self._enlazar_rueda(self.lienzo_cabs, self._rueda_cabs)
-            return
-
-        enviados = self.store.comprobantes(self.registro["ruc"])
-        print(
-            f"[escaneo] {len(self._cabs)} en carpeta, "
-            f"{len([c for c in self._cabs if c['num_docu'] in enviados])} ya en BD",
-            flush=True,
-        )
-        for numero, cab in enumerate(self._cabs, start=1):
-            cab["_fila"] = self._fila_cab(cab, enviados.get(cab["num_docu"]), numero)
+        else:
+            for cab in self._cabs:
+                cab["_fila"] = self._fila_cab(cab)
 
         # las filas nacen después de enlazar la rueda: hay que re-enlazarlas
         self._enlazar_rueda(self.lienzo_cabs, self._rueda_cabs)
+        self._aplicar_visibilidad_botones()
 
-    def _fila_cab(self, cab, enviado, numero):
+    def _fila_cab(self, cab):
         """Una fila de la tabla, con su número correlativo y su botón Enviar."""
         fila = self._rejilla(PANEL, ALTO_FILA)
 
         self._celda(
-            fila, 0, str(numero), PANEL, FG_DIM, ("Segoe UI Semibold", 10), ALTO_FILA
+            fila, 0, str(cab.get("_orden", "")), PANEL, FG_DIM,
+            ("Segoe UI Semibold", 10), ALTO_FILA
         )
         self._celda(
             fila, 1, cab["documento"], PANEL, FG, ("Segoe UI Semibold", 10), ALTO_FILA
         )
         self._celda(fila, 2, cab["num_docu"], PANEL, FG, ("Segoe UI", 10), ALTO_FILA)
-        lbl_situacion = self._celda(fila, 3, "", PANEL, FG_DIM, ("Segoe UI", 9), ALTO_FILA)
+        lbl_situacion = self._celda(
+            fila, 3, cab.get("_sit_texto", ""), PANEL, cab.get("_sit_fg", FG_DIM),
+            ("Segoe UI", 9), ALTO_FILA
+        )
 
         boton = BotonIcono(fila, "bandeja", "Enviar", lambda: self.enviar_cab(cab))
         self._ubicar(fila, 4, boton, ALTO_FILA - 8)
         cab["_boton"] = boton
 
         cab["_situacion"] = lbl_situacion
-        self._pintar_situacion(cab, enviado)
-        self._aplicar_visibilidad_botones()
 
         # separador entre filas
         tk.Frame(self.lista_cabs, bg=BORDER, height=1).pack(fill="x")
@@ -330,36 +379,45 @@ class VistaServidor(ttk.Frame):
 
     def _pintar_situacion(self, cab, enviado):
         """Situación de la fila según la BD; si no está, queda pendiente."""
-        etiqueta = cab.get("_situacion")
-        if etiqueta is None:
-            return
         if enviado:
-            etiqueta.configure(text=enviado["mensaje"], fg=OK)
+            cab["_sit_texto"] = enviado["mensaje"]
+            cab["_sit_fg"] = OK
             cab["_fecha_envio"] = enviado["fecha_envio"]
             # ya aceptado por SUNAT: su botón Enviar no debe mostrarse
             cab["_aceptado"] = enviado["mensaje"] == ACEPTADO
         else:
-            etiqueta.configure(text="Pendiente de envío (no está en la BD)", fg=FG_DIM)
+            cab["_sit_texto"] = "Pendiente de envío (no está en la BD)"
+            cab["_sit_fg"] = FG_DIM
             cab["_fecha_envio"] = None
+            cab["_aceptado"] = False
+        self._refrescar_situacion(cab)
+
+    def _refrescar_situacion(self, cab):
+        etiqueta = cab.get("_situacion")
+        if etiqueta is None or not etiqueta.winfo_exists():
+            return
+        etiqueta.configure(text=cab.get("_sit_texto", ""), fg=cab.get("_sit_fg", FG_DIM))
 
     # ---------- comprobantes: enviar ----------
     def enviar_cab(self, cab):
         """Botón Enviar de una fila: mismo flujo que `enviar_todo`."""
-        self._enviar_unico(cab)
+        self._enviar_unico(cab, cerrar=True)
 
-    def _enviar_unico(self, cab, al_terminar=None):
+    def _enviar_unico(self, cab, al_terminar=None, cerrar=False):
         """GenerarComprobante + enviarXML de un comprobante, en segundo plano.
 
         `al_terminar(estado, mensaje)` se llama en el hilo de Tk al finalizar.
+        `cerrar=True` (envío individual) registra a ese único comprobante en el
+        servidor y lo mueve a backup al ser aceptado.
         """
         if not self.registro:
             return
         if self.lbl_estado.cget("text") != ACTIVO:
             self._mensaje("El servidor debe estar activo para enviar.", DANGER)
             return
-        etiqueta = cab.get("_situacion")
-        if etiqueta is not None:
-            etiqueta.configure(text="Enviando…", fg=ACCENT)
+        cab["_sit_texto"] = "Enviando…"
+        cab["_sit_fg"] = ACCENT
+        self._refrescar_situacion(cab)
 
         print(
             f"[enviar] click -> documento={cab['documento']} "
@@ -374,7 +432,7 @@ class VistaServidor(ttk.Frame):
             print(f"[enviar] resultado -> estado={estado!r} mensaje={mensaje!r}", flush=True)
 
             def al_volver():
-                self._fin_envio(cab, estado, mensaje)
+                self._fin_envio(cab, estado, mensaje, cerrar=cerrar)
                 if al_terminar:
                     al_terminar(estado, mensaje)
 
@@ -385,7 +443,7 @@ class VistaServidor(ttk.Frame):
 
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _fin_envio(self, cab, estado, mensaje):
+    def _fin_envio(self, cab, estado, mensaje, cerrar=False):
         if estado == "ok":
             self.store.guardar_comprobante(
                 cab["ruc"], cab["tip_docu"], cab["num_docu"], mensaje
@@ -398,6 +456,13 @@ class VistaServidor(ttk.Frame):
             self._mensaje(f"{cab['num_docu']}: {mensaje}", OK)
             if mensaje == ACEPTADO:
                 self._ocultar_enviar(cab)
+                if cerrar:
+                    threading.Thread(
+                        target=self._cerrar_envio,
+                        args=([cab],),
+                        kwargs={"registro": dict(self.registro)},
+                        daemon=True,
+                    ).start()
             return
 
         if estado == "aviso":
@@ -411,9 +476,9 @@ class VistaServidor(ttk.Frame):
 
     def _marcar_situacion(self, cab, mensaje):
         """Pinta el error en la fila sin tocar el label bajo el estado."""
-        etiqueta = cab.get("_situacion")
-        if etiqueta is not None:
-            etiqueta.configure(text=mensaje, fg=DANGER)
+        cab["_sit_texto"] = mensaje
+        cab["_sit_fg"] = DANGER
+        self._refrescar_situacion(cab)
 
     def _ocultar_enviar(self, cab):
         """Ya aceptado por SUNAT: su botón Enviar deja de mostrarse."""
@@ -442,9 +507,8 @@ class VistaServidor(ttk.Frame):
             return
 
         self._enviando_todo = True
-        self.btn_enviar_todo.configurar_texto("Enviando…")
         self._aplicar_visibilidad_botones()  # oculta los botones de cada fila
-        self._mensaje(f"Enviando {len(pendientes)} comprobante(s)…")
+        self._progreso_envio(len(pendientes))
 
         def trabajo():
             for indice, cab in enumerate(pendientes):
@@ -455,7 +519,8 @@ class VistaServidor(ttk.Frame):
                 def al_terminar(_estado, _mensaje):
                     espera.set()
 
-                def lanzar(c=cab, aviso=al_terminar):
+                def lanzar(c=cab, aviso=al_terminar, restantes=len(pendientes) - indice):
+                    self._progreso_envio(restantes)
                     self._enviar_unico(c, al_terminar=aviso)
 
                 try:
@@ -478,9 +543,17 @@ class VistaServidor(ttk.Frame):
 
         threading.Thread(target=trabajo, daemon=True).start()
 
-    def _cerrar_envio(self, pendientes):
+    def _progreso_envio(self, restantes):
+        """«Enviando… (x restantes)» en el botón y en el mensaje."""
+        sufijo = "restante" if restantes == 1 else "restantes"
+        texto = f"Enviando… ({restantes} {sufijo})"
+        self.btn_enviar_todo.configurar_texto(texto)
+        self._mensaje(texto, ACCENT)
+
+    def _cerrar_envio(self, pendientes, registro=None):
         """Al terminar la lista: registra las aceptadas y las mueve a backup."""
-        if not self.registro:
+        registro = registro or self.registro
+        if not registro:
             return
 
         aceptados = [
@@ -490,14 +563,14 @@ class VistaServidor(ttk.Frame):
         if not aceptados:
             return
 
-        link = (self.registro["link_servidor"] or "").strip()
+        link = (registro["link_servidor"] or "").strip()
         ok, mensaje = servidor.actualizar_registros_db(link, aceptados)
         print(f"[cierre] actualizarRegistrosDB -> ok={ok} mensaje={mensaje!r}", flush=True)
         if not ok:
             return
 
         movidos, faltantes = servidor.mover_a_backup(
-            (self.registro["carpeta_sunat"] or "").strip(), aceptados
+            (registro["carpeta_sunat"] or "").strip(), aceptados
         )
         if faltantes:
             print(f"[backup] sin archivos para: {faltantes}", flush=True)
@@ -576,6 +649,10 @@ class VistaServidor(ttk.Frame):
         self._reanudar()
         self._actualizar_estado()
         self.recargar_comprobantes()
+        # al cambiar de empresa el lienzo puede quedar con el scroll anterior:
+        # se vuelve al inicio (también tras que Tk recalcule la región).
+        self.lienzo_cabs.yview_moveto(0)
+        self.lienzo_cabs.after_idle(lambda: self.lienzo_cabs.yview_moveto(0))
         self._aplicar_visibilidad_botones()
         self.autoarrancar()
 
